@@ -1,3 +1,5 @@
+# The latest image on every push to main. Runs on GitHub-hosted runners only. Keep every run under ten minutes,
+# waiting included; make a slow job faster instead of raising timeout-minutes.
 name: RealUnitShares Ponder PRD CI/CD
 
 on:
@@ -5,48 +7,72 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Serialize runs per branch: a running publish finishes before the next
-# one starts, and a newer queued run replaces an older pending one. This
-# keeps two pushes from building in parallel and publishing the fixed
-# image tag out of order.
+permissions:
+  contents: read
+
+# Every push has a group of its own, so a run neither waits nor is cancelled; build-push-docker.yml serializes only
+# the step that moves the image tag and lets only the head of the branch move it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.sha }}
   cancel-in-progress: false
 
 env:
-  NODE_VERSION: '24.22.1'
+  NODE_VERSION: "24.22.1"
   DOCKER_TAGS: dfxswiss/realunitshares-ponder:latest
 
 jobs:
-  test:
-    name: Test
+  typecheck:
+    name: Type check
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
+          cache: "npm"
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
       - name: Type check
-        run: npx tsc --noEmit
+        run: npm run typecheck
 
-      - name: Run tests
-        run: npm test
-        continue-on-error: true  # Tests not yet implemented
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint
 
   build-and-push:
     name: Build and Push Docker Image
-    needs: test
+    needs: [typecheck, lint]
     permissions:
       contents: read
     uses: ./.github/workflows/build-push-docker.yml
     with:
       tag: latest
-    secrets: inherit
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
