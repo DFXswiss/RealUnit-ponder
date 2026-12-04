@@ -1,7 +1,7 @@
 # Builds the multi-arch image and moves its tag. Called by ci-dev.yml (beta) and ci-prd.yml (latest) on a push, or
 # dispatched by hand (beta); never by a pull request. Runs on GitHub-hosted runners only.
-# Time limits: build 3 minutes, then the tag step 1 minute, which waits at most for the tag step of one other run
-# (1 minute). With the checks of the caller (3 minutes) a run ends within 8 minutes.
+# Time limits: build 4 minutes (a cold build takes about 2), then the tag step 1 minute, which waits at most for the
+# tag step of one other run (1 minute). With the checks of the caller (3 minutes) a run ends within 9 minutes.
 name: Build and Push Docker Image
 
 on:
@@ -30,7 +30,7 @@ jobs:
   build:
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 3
+    timeout-minutes: 4
     permissions:
       contents: read
     strategy:
