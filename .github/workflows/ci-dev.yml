@@ -14,11 +14,11 @@ on:
 permissions:
   contents: read
 
-# A new commit of a pull request cancels the run of the older one. Every push has a group of its own, so a push run
-# neither waits nor is cancelled; build-push-docker.yml serializes only the step that moves the image tag and lets
-# only the head of the branch move it.
+# A new commit of a pull request cancels the run of the older one. Every other run has a group of its own, keyed by its
+# run ID, so it neither waits nor is cancelled, also when the same commit runs twice; build-push-docker.yml serializes
+# only the step that moves the image tag and lets only the head of the branch move it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

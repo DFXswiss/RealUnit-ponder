@@ -10,10 +10,11 @@ on:
 permissions:
   contents: read
 
-# Every push has a group of its own, so a run neither waits nor is cancelled; build-push-docker.yml serializes only
-# the step that moves the image tag and lets only the head of the branch move it.
+# Every run has a group of its own, keyed by its run ID, so it neither waits nor is cancelled, also when the same commit
+# runs twice; build-push-docker.yml serializes only the step that moves the image tag and lets only the head of the
+# branch move it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
