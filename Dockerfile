@@ -5,9 +5,6 @@ FROM arm64v8/node:24.24.0-alpine AS node-arm64
 FROM amd64/node:24.24.0-alpine AS node-amd64
 FROM node-${TARGETARCH}
 
-ARG COMMIT_HASH=public
-ENV COMMIT_HASH=${COMMIT_HASH}
-
 WORKDIR /app
 
 # Copy package files
