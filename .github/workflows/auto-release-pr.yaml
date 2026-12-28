@@ -1,3 +1,6 @@
+# Opens the release pull request develop -> main when develop has commits that main lacks and none is open yet.
+# It never merges: a person reviews and merges the pull request. Runs on a GitHub-hosted runner, needs no checkout and
+# no external action. The repository setting "Allow GitHub Actions to create and approve pull requests" must be on.
 name: Auto Release PR
 
 on:
@@ -9,6 +12,7 @@ permissions:
   contents: read
   pull-requests: write
 
+# One run at a time. Every run reads the current state, so a newer waiting run may replace an older waiting one.
 concurrency:
   group: auto-release-pr
   cancel-in-progress: false
@@ -17,54 +21,56 @@ jobs:
   create-release-pr:
     name: Create Release PR
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Fetch main branch
-        run: git fetch origin main
-
-      - name: Check for existing PR
-        id: check-pr
-        run: |
-          PR_COUNT=$(gh pr list --base main --head develop --state open --json number --jq 'length')
-          echo "pr_exists=$([[ $PR_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
-          echo "::notice::Open PRs from develop to main: $PR_COUNT"
+      - name: Create the release pull request if it is missing
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check for differences
-        id: check-diff
-        if: steps.check-pr.outputs.pr_exists == 'false'
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
         run: |
-          DIFF_COUNT=$(git rev-list --count origin/main..origin/develop)
-          echo "has_changes=$([[ $DIFF_COUNT -gt 0 ]] && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
-          echo "commit_count=$DIFF_COUNT" >> $GITHUB_OUTPUT
-          echo "::notice::Commits ahead of main: $DIFF_COUNT"
+          set -euo pipefail
 
-      - name: Create Release PR
-        if: steps.check-pr.outputs.pr_exists == 'false' && steps.check-diff.outputs.has_changes == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COMMIT_COUNT: ${{ steps.check-diff.outputs.commit_count }}
-        run: |
-          printf '%s\n' \
-            "## Automatic Release PR" \
+          # The owner in the head filter leaves out pull requests from a branch "develop" of a fork.
+          count_open() {
+            gh api "repos/${REPO}/pulls?state=open&base=main&head=${OWNER}:develop" --jq length
+          }
+          count_ahead() {
+            gh api "repos/${REPO}/compare/main...develop" --jq .ahead_by
+          }
+
+          open=$(count_open)
+          if [ "$open" -gt 0 ]; then
+            echo "::notice::A release pull request develop -> main is already open."
+            exit 0
+          fi
+
+          ahead=$(count_ahead)
+          if [ "$ahead" -eq 0 ]; then
+            echo "::notice::develop has no commits that main lacks."
+            exit 0
+          fi
+
+          body=$(printf '%s\n' \
+            "Releases develop to main. Opened automatically by the workflow Auto Release PR." \
             "" \
-            "This PR was automatically created after changes were pushed to develop." \
+            "Commits when opened: ${ahead}. Later pushes to develop are added to this pull request." \
             "" \
-            "**Commits:** ${COMMIT_COUNT} new commit(s)" \
-            "" \
-            "### Checklist" \
             "- [ ] Review all changes" \
-            "- [ ] Verify CI passes" \
-            "- [ ] Approve and merge when ready for production" \
-            > /tmp/pr-body.md
+            "- [ ] Check that the workflow run of the latest push to develop passed" \
+            "- [ ] Merge when ready for production: the push to main publishes the production image")
 
-          gh pr create \
-            --base main \
-            --head develop \
-            --title "Release: develop -> main" \
-            --body-file /tmp/pr-body.md
+          if gh pr create --repo "$REPO" --base main --head develop --title "Release: develop -> main" --body "$body"; then
+            exit 0
+          fi
+
+          # Somebody may have opened the pull request or merged develop meanwhile; then nothing is left to do.
+          open=$(count_open)
+          ahead=$(count_ahead)
+          if [ "$open" -gt 0 ] || [ "$ahead" -eq 0 ]; then
+            echo "::notice::The release pull request was opened or merged by someone else meanwhile."
+            exit 0
+          fi
+          echo "::error::The release pull request could not be created; see the message above."
+          exit 1
