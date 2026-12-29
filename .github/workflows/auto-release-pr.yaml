@@ -1,0 +1,76 @@
+# Opens the release pull request develop -> main when develop has commits that main lacks and none is open yet.
+# It never merges: a person reviews and merges the pull request. Runs on a GitHub-hosted runner, needs no checkout and
+# no external action. The repository setting "Allow GitHub Actions to create and approve pull requests" must be on.
+name: Auto Release PR
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# One run at a time. Every run reads the current state, so a newer waiting run may replace an older waiting one.
+concurrency:
+  group: auto-release-pr
+  cancel-in-progress: false
+
+jobs:
+  create-release-pr:
+    name: Create Release PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Create the release pull request if it is missing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+
+          # The owner in the head filter leaves out pull requests from a branch "develop" of a fork.
+          count_open() {
+            gh api "repos/${REPO}/pulls?state=open&base=main&head=${OWNER}:develop" --jq length
+          }
+          count_ahead() {
+            gh api "repos/${REPO}/compare/main...develop" --jq .ahead_by
+          }
+
+          open=$(count_open)
+          if [ "$open" -gt 0 ]; then
+            echo "::notice::A release pull request develop -> main is already open."
+            exit 0
+          fi
+
+          ahead=$(count_ahead)
+          if [ "$ahead" -eq 0 ]; then
+            echo "::notice::develop has no commits that main lacks."
+            exit 0
+          fi
+
+          body=$(printf '%s\n' \
+            "Releases develop to main. Opened automatically by the workflow Auto Release PR." \
+            "" \
+            "Commits when opened: ${ahead}. Later pushes to develop are added to this pull request." \
+            "" \
+            "- [ ] Review all changes" \
+            "- [ ] Check that the workflow run of the latest push to develop passed" \
+            "- [ ] Merge when ready for production: the push to main publishes the production image")
+
+          if gh pr create --repo "$REPO" --base main --head develop --title "Release: develop -> main" --body "$body"; then
+            exit 0
+          fi
+
+          # Somebody may have opened the pull request or merged develop meanwhile; then nothing is left to do.
+          open=$(count_open)
+          ahead=$(count_ahead)
+          if [ "$open" -gt 0 ] || [ "$ahead" -eq 0 ]; then
+            echo "::notice::The release pull request was opened or merged by someone else meanwhile."
+            exit 0
+          fi
+          echo "::error::The release pull request could not be created; see the message above."
+          exit 1
